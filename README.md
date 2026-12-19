@@ -98,13 +98,19 @@ Windows 本地待办与到期提醒工具。数据只存在你自己的电脑上
 | --- | --- |
 | ![](docs/preview-schedule.png) | ![](docs/preview-schedule-weekly.png) |
 
-| 提醒窗口 | 疯狂模式 |
+| 提醒窗口 | 多条待办一起提醒 |
 | --- | --- |
-| ![](docs/preview-reminder.png) | ![](docs/preview-crazy.png) |
+| ![](docs/preview-reminder.png) | ![](docs/preview-reminder-multi.png) |
 
-| 编辑弹窗 | 设置 |
+| 疯狂模式 | 编辑弹窗 |
 | --- | --- |
-| ![](docs/preview-editor.png) | ![](docs/preview-settings.png) |
+| ![](docs/preview-crazy.png) | ![](docs/preview-editor.png) |
+
+| 设置 |
+| --- |
+| ![](docs/preview-settings.png) |
+
+截图由 `build/shots.py` 生成：临时数据目录 + 示例待办，不碰真实数据，也不写开机启动项。
 
 ---
 
@@ -148,6 +154,7 @@ build/
   installer.iss        Inno Setup 安装脚本
   ChineseSimplified.isl 安装向导中文语言文件
   make_icons.py        由 icon_src.png 生成 ico / 托盘图标
+  shots.py             重新生成 docs/ 预览图（临时数据目录，不碰真实待办）
   smoke_test.py        功能自检（逻辑层，24 项）
   verify_ui.py         界面交互回归（10 项：按钮、时间面板、周期添加）
 docs/                  界面预览图
@@ -158,6 +165,7 @@ docs/                  界面预览图
 ```powershell
 .venv315\Scripts\python.exe build\smoke_test.py
 .venv315\Scripts\python.exe build\verify_ui.py
+.venv315\Scripts\python.exe build\shots.py      # 重新生成 docs/ 预览图
 ```
 
 改版本号要同时改两处：`src/core/version.py` 与 `build/installer.iss` 的 `MyAppVersion`。
