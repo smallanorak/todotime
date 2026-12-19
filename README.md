@@ -45,7 +45,7 @@ Windows 本地待办与到期提醒工具。数据只存在你自己的电脑上
 
 卸载：开始菜单 → TodoTime → 卸载 TodoTime。**卸载不会删除你的待办数据。**
 
-> 安装包不入库（`installer/*.exe` 已被忽略），用下面的「从源码构建」自行生成，或到 Releases 下载。
+> 安装包不入库（`installer/*.exe` 已被忽略）。打包好的安装包见 [GitHub Releases](https://github.com/smallanorak/todotime/releases)，也可以按下面的「从源码构建」自行生成；Gitee 侧不附二进制。
 
 ---
 
