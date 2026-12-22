@@ -112,7 +112,7 @@ def run():
     args = picked.get("args") or ()
     check("时间弹窗能设每周", len(args) == 4 and args[0] == "weekly" and args[2] == "09:00")
 
-    # 5e 编辑弹窗保存周期规则
+    # 5e 编辑弹窗保存周期
     captured = {}
     dlg = EditorDialog(app, lambda *a: captured.setdefault("args", a))
     dlg.title_entry.delete(0, "end")
@@ -121,7 +121,55 @@ def run():
     dlg._submit()
     app.update()
     args = captured.get("args") or ()
-    check("编辑弹窗保存周期", len(args) == 6 and args[3] == "weekly" and args[4] == "09:00")
+    check("编辑弹窗保存周期", len(args) == 7 and args[3] == "weekly" and args[4] == "09:00")
+    check("编辑弹窗默认常规", len(args) == 7 and args[6] == "normal")
+
+    # 5f 编辑弹窗能改成疯狂
+    captured = {}
+    dlg = EditorDialog(app, lambda *a: captured.setdefault("args", a))
+    dlg.title_entry.insert(0, "弹窗全屏")
+    dlg.mode_fields.set("crazy")
+    dlg._submit()
+    app.update()
+    args = captured.get("args") or ()
+    check("编辑弹窗可选疯狂", len(args) == 7 and args[6] == "crazy")
+
+    # 5g 提醒按任务自己的模式分流
+    db.clear_all()
+    now = datetime.now()
+    db.add_todo("常规项", "", now + timedelta(minutes=5))
+    db.add_todo("全屏项", "", now + timedelta(minutes=5), mode="crazy")
+    app._snooze.clear()
+    app.check_and_remind(manual=True)
+    normal_win, crazy_win = app._reminder_window, app._crazy_window
+    check("两种模式各开一个窗", normal_win is not None and crazy_win is not None)
+    check("常规窗只放常规项",
+          normal_win is not None and [t["title"] for t in normal_win.items.values()] == ["常规项"])
+    check("全屏窗只放全屏项",
+          crazy_win is not None and [t["title"] for t in crazy_win.items.values()] == ["全屏项"])
+    if crazy_win is not None:  # 让全屏窗真的走完 _go_fullscreen 再关，避免留下迟到的回调
+        import time  # noqa: PLC0415
+
+        end = time.time() + 0.3
+        while time.time() < end:
+            app.update()
+    for win in (normal_win, crazy_win):
+        if win is not None:
+            win._close_quiet()
+    app.update()
+    # 5h 快速添加默认常规，可切成疯狂
+    db.clear_all()
+    app._set_quick_mode("normal")
+    app.quick_entry.delete(0, "end")
+    app.quick_entry.insert(0, "快速常规")
+    app._quick_add()
+    check("快速添加默认常规", db.list_todos()[0]["mode"] == "normal")
+    app._set_quick_mode("crazy")
+    app.quick_entry.delete(0, "end")
+    app.quick_entry.insert(0, "快速全屏")
+    app._quick_add()
+    check("快速添加可选疯狂", db.list_todos()[0]["mode"] == "crazy")
+    app._set_quick_mode("normal")
 
     # 6 删除
     db.clear_all()

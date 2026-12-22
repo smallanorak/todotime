@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS todo (
     create_time    TEXT    NOT NULL,
     repeat_rule    TEXT    DEFAULT '',
     repeat_clock   TEXT    DEFAULT '',
-    repeat_weekday INTEGER DEFAULT 0
+    repeat_weekday INTEGER DEFAULT 0,
+    reminder_mode  TEXT    DEFAULT 'normal'
 );
 CREATE TABLE IF NOT EXISTS config (
     key   TEXT PRIMARY KEY,
@@ -31,6 +32,17 @@ DEFAULT_CONFIG = {
 }
 
 TIME_FMT = "%Y-%m-%d %H:%M"
+
+# 提醒模式：形式由全局设置定义，具体用哪种由每条待办自己决定
+REMINDER_MODES = ("normal", "crazy")
+MODE_NORMAL = "normal"
+MODE_CRAZY = "crazy"
+DEFAULT_REMINDER_MODE = MODE_NORMAL
+
+
+def normalize_mode(value: str | None) -> str:
+    value = (value or "").strip()
+    return value if value in REMINDER_MODES else DEFAULT_REMINDER_MODE
 
 _conn: sqlite3.Connection | None = None
 
@@ -50,15 +62,31 @@ def init() -> sqlite3.Connection:
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
-    """老库补上周期任务的三列。"""
+    """老库补列；1.4.0 起提醒模式从全局设置下放到每条待办。"""
     columns = {row[1] for row in conn.execute("PRAGMA table_info(todo)")}
     for name, decl in (
         ("repeat_rule", "TEXT DEFAULT ''"),
         ("repeat_clock", "TEXT DEFAULT ''"),
         ("repeat_weekday", "INTEGER DEFAULT 0"),
+        ("reminder_mode", "TEXT DEFAULT 'normal'"),
     ):
         if name not in columns:
             conn.execute(f"ALTER TABLE todo ADD COLUMN {name} {decl}")
+
+    # 1.3.x 只有全局 reminder_mode：迁移时把它落到已有待办上，升级后行为不变
+    legacy = conn.execute("SELECT value FROM config WHERE key='reminder_mode'").fetchone()
+    done = conn.execute(
+        "SELECT value FROM config WHERE key='reminder_mode_migrated'").fetchone()
+    if legacy is not None and done is None:
+        mode = normalize_mode(legacy["value"])
+        if mode != DEFAULT_REMINDER_MODE:
+            conn.execute("UPDATE todo SET reminder_mode=?", (mode,))
+        conn.execute("INSERT OR REPLACE INTO config(key, value) VALUES('reminder_mode_migrated','1')")
+    if legacy is not None:
+        conn.execute("DELETE FROM config WHERE key='reminder_mode'")
+
+    conn.execute("UPDATE todo SET reminder_mode='normal' WHERE reminder_mode IS NULL"
+                 " OR reminder_mode NOT IN ('normal','crazy')")
     conn.commit()
 
 
@@ -81,6 +109,7 @@ def _row_to_model(row: sqlite3.Row) -> dict:
         "repeat": rule,
         "clock": (row["repeat_clock"] or "") if "repeat_clock" in keys else "",
         "weekday": int((row["repeat_weekday"] or 0) if "repeat_weekday" in keys else 0),
+        "mode": normalize_mode(row["reminder_mode"] if "reminder_mode" in keys else ""),
     }
 
 
@@ -95,23 +124,25 @@ def get_todo(todo_id: int) -> dict | None:
 
 
 def add_todo(title: str, remark: str, due: datetime, repeat_rule: str = "",
-             clock: str = "", weekday: int = 0) -> int:
+             clock: str = "", weekday: int = 0, mode: str = DEFAULT_REMINDER_MODE) -> int:
     cur = _db().execute(
         "INSERT INTO todo(title, remark, due_time, finished, create_time,"
-        " repeat_rule, repeat_clock, repeat_weekday) VALUES(?,?,?,0,?,?,?,?)",
+        " repeat_rule, repeat_clock, repeat_weekday, reminder_mode) VALUES(?,?,?,0,?,?,?,?,?)",
         (title, remark, due.strftime(TIME_FMT), datetime.now().strftime(TIME_FMT),
-         repeat_rule, clock, weekday),
+         repeat_rule, clock, weekday, normalize_mode(mode)),
     )
     _db().commit()
     return cur.lastrowid
 
 
 def update_todo(todo_id: int, title: str, remark: str, due: datetime,
-                repeat_rule: str = "", clock: str = "", weekday: int = 0) -> None:
+                repeat_rule: str = "", clock: str = "", weekday: int = 0,
+                mode: str = DEFAULT_REMINDER_MODE) -> None:
     _db().execute(
         "UPDATE todo SET title=?, remark=?, due_time=?, repeat_rule=?, repeat_clock=?,"
-        " repeat_weekday=?, finished=0 WHERE id=?",
-        (title, remark, due.strftime(TIME_FMT), repeat_rule, clock, weekday, todo_id),
+        " repeat_weekday=?, reminder_mode=?, finished=0 WHERE id=?",
+        (title, remark, due.strftime(TIME_FMT), repeat_rule, clock, weekday,
+         normalize_mode(mode), todo_id),
     )
     _db().commit()
 
@@ -165,6 +196,7 @@ def backup_json(path: str) -> None:
             "repeat": t["repeat"],
             "clock": t["clock"],
             "weekday": t["weekday"],
+            "mode": t["mode"],
         }
         for t in list_todos()
     ]

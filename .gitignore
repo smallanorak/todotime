@@ -8,3 +8,8 @@ installer/
 *.log
 .DS_Store
 Thumbs.db
+
+# PyInstaller 中间产物
+build/TodoTime/
+build/TodoTime.exe
+

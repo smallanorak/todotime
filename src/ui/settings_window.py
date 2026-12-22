@@ -11,7 +11,6 @@ from ui.widgets import PillButton
 
 ADVANCE_OPTIONS = {"到点才提醒": "0", "提前 10 分钟": "10", "提前 30 分钟": "30", "提前 1 小时": "60"}
 POLL_OPTIONS = {"不自动检查": "0", "每 15 分钟": "15", "每 30 分钟": "30", "每 1 小时": "60"}
-MODE_OPTIONS = {"正常": "normal", "疯狂": "crazy"}
 
 
 class SettingsWindow(ModalDialog):
@@ -101,29 +100,24 @@ class SettingsWindow(ModalDialog):
         ctk.CTkLabel(inner, text="关掉时点 × 直接退出；打开时点 × 只是收到托盘，右键托盘图标可退出",
                      text_color=theme.MUTED, font=theme.font(11), anchor="w").pack(fill="x", pady=(2, 12))
 
-        # 提醒方式
-        row5 = ctk.CTkFrame(inner, fg_color="transparent")
-        row5.pack(fill="x", pady=(12, 0))
-        ctk.CTkLabel(row5, text="提醒方式", text_color=theme.TEXT, anchor="w",
-                     font=theme.font(13)).pack(side="left")
-        self.mode_buttons: dict[str, ctk.CTkButton] = {}
-        seg = ctk.CTkFrame(row5, fg_color="transparent")
-        seg.pack(side="right")
-        for label, value in MODE_OPTIONS.items():
-            btn = PillButton(seg, label, command=lambda v=value: self._set_mode(v),
-                             width=62, height=28, radius=7, size=12, bg="#ECF3EE",
-                             fg=theme.SUB, hover_bg="#E0EBE3")
-            btn.pack(side="left", padx=(6, 0))
-            self.mode_buttons[value] = btn
-        self._mode = db.get_config("reminder_mode", "normal") or "normal"
-        self._style_modes()
-        ctk.CTkLabel(inner, text="疯狂模式会铺满整个屏幕，点按钮才会关掉", text_color=theme.MUTED,
-                     font=theme.font(11), anchor="w").pack(fill="x", pady=(2, 12))
+        # 提醒形式：只定义两种模式长什么样，具体用哪种由每条待办自己决定
+        head_row = ctk.CTkFrame(inner, fg_color="transparent")
+        head_row.pack(fill="x", pady=(14, 8))
+        ctk.CTkLabel(head_row, text="提醒形式", text_color=theme.TEXT, anchor="w",
+                     font=theme.font(13, "bold")).pack(side="left")
+        ctk.CTkLabel(head_row, text="只定两种模式的样子，用哪种由每条待办自己选", text_color=theme.MUTED,
+                     anchor="w", font=theme.font(11)).pack(side="left", padx=(8, 0))
 
-        # 疯狂模式背景
+        row5 = ctk.CTkFrame(inner, fg_color="transparent")
+        row5.pack(fill="x")
+        ctk.CTkLabel(row5, text="常规提醒", text_color=theme.TEXT, anchor="w",
+                     font=theme.font(13)).pack(side="left")
+        ctk.CTkLabel(row5, text="浮窗 · 逐条勾选 · 稍后 30 分钟", text_color=theme.MUTED,
+                     anchor="e", font=theme.font(11)).pack(side="right")
+
         row6 = ctk.CTkFrame(inner, fg_color="transparent")
-        row6.pack(fill="x")
-        ctk.CTkLabel(row6, text="疯狂模式背景", text_color=theme.TEXT, anchor="w",
+        row6.pack(fill="x", pady=(8, 0))
+        ctk.CTkLabel(row6, text="疯狂提醒", text_color=theme.TEXT, anchor="w",
                      font=theme.font(13)).pack(side="left")
         tools = ctk.CTkFrame(row6, fg_color="transparent")
         tools.pack(side="right")
@@ -143,8 +137,9 @@ class SettingsWindow(ModalDialog):
         PillButton(tools, "纯色", command=self._clear_bg_image, width=48, height=26, radius=7,
                    size=11, bg="#FFFFFF", fg=theme.SUB, hover_bg="#F1F7F2").pack(side="left", padx=(4, 0))
         self._style_bg()
-        ctk.CTkLabel(inner, text="选个底色，也可以用一张自己的图片铺满", text_color=theme.MUTED,
-                     font=theme.font(11), anchor="w").pack(fill="x", pady=(2, 12))
+        ctk.CTkLabel(inner, text="全屏铺满 · 可选底色或用自己的图片 · 必须处理才会关闭",
+                     text_color=theme.MUTED, font=theme.font(11), anchor="w").pack(
+            fill="x", pady=(2, 12))
 
         # 数据管理
         ctk.CTkLabel(body, text="数据", text_color=theme.ON_DARK, font=theme.font(12, "bold"),
@@ -178,21 +173,7 @@ class SettingsWindow(ModalDialog):
     def _on_start_toggle(self) -> None:
         pass
 
-    # ---- 提醒方式 / 疯狂背景 ----
-    def _set_mode(self, value: str) -> None:
-        self._mode = value
-        self._style_modes()
-
-    def _style_modes(self) -> None:
-        for value, btn in self.mode_buttons.items():
-            if value == self._mode:
-                btn.set_style(bg=theme.ACCENT, fg="#FFFFFF",
-                              hover_bg=theme.ACCENT_HOVER, bold=True)
-            else:
-                btn.set_style(bg="#ECF3EE", fg=theme.SUB,
-                              hover_bg="#E0EBE3", bold=False)
-
-    def _set_bg(self, color: str) -> None:
+    # ---- 疯狂提醒的形式：背景 ----    def _set_bg(self, color: str) -> None:
         self._bg_value = color
         self._style_bg()
 
@@ -246,7 +227,6 @@ class SettingsWindow(ModalDialog):
         db.set_config("poll_minutes", POLL_OPTIONS[self.poll_menu.get()])
         db.set_bool("sound", bool(self.switch_sound.get()))
         db.set_bool("close_to_tray", bool(self.switch_close.get()))
-        db.set_config("reminder_mode", self._mode)
         db.set_config("crazy_bg", self._bg_value or DEFAULT_BG)
         autostart.sync(auto_start)
         self.on_saved()

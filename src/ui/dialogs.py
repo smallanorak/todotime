@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 
 import customtkinter as ctk
 
+from core import db
 from core import repeat
 from core import reminder as rem
 from core.paths import ICON_PATH
@@ -70,7 +71,10 @@ class ModalDialog(ctk.CTkToplevel):
             current = self.winfo_height()
             if required > current + 2:
                 scale = self._get_window_scaling()
-                self.geometry(f"{self._dlg_width}x{int(required / scale) + 4}")
+                height = int(required / scale) + 4
+                screen_h = int(self.winfo_screenheight() / scale)
+                y = min(self.winfo_y(), max(0, screen_h - height - 48))
+                self.geometry(f"{self._dlg_width}x{height}+{self.winfo_x()}+{y}")
         except Exception:
             pass
 
@@ -124,6 +128,43 @@ def _chip(parent, text: str, command, selected: bool = False, width: int | None 
         hover_bg=theme.ACCENT_HOVER if selected else "#E0EBE3",
         radius=height // 2, size=11, bold=selected, padx=10,
     )
+
+
+class ModeFields(ctk.CTkFrame):
+    """提醒方式：常规 / 疯狂。只决定这一条待办怎么提醒，默认常规。"""
+
+    OPTIONS = (("常规", db.MODE_NORMAL), ("疯狂", db.MODE_CRAZY))
+
+    def __init__(self, master, mode: str = db.DEFAULT_REMINDER_MODE):
+        super().__init__(master, fg_color="transparent")
+        self._mode = db.normalize_mode(mode)
+        ctk.CTkLabel(self, text="提醒方式", width=58, anchor="w", text_color=theme.ON_DARK_SOFT,
+                     font=theme.font(13)).pack(side="left")
+        self.buttons: dict[str, object] = {}
+        for text, value in self.OPTIONS:
+            btn = _chip(self, text, lambda v=value: self.set(v), width=_chip_width(text), height=26)
+            btn.pack(side="left", padx=(0, 6))
+            self.buttons[value] = btn
+        self.hint = ctk.CTkLabel(self, text="", text_color=theme.ON_DARK_DIM, anchor="w",
+                                 font=theme.font(11))
+        self.hint.pack(side="left", padx=(6, 0))
+        self._style()
+    def set(self, mode: str) -> None:
+        self._mode = db.normalize_mode(mode)
+        self._style()
+
+    def get(self) -> str:
+        return self._mode
+
+    def _style(self) -> None:
+        for value, btn in self.buttons.items():
+            selected = value == self._mode
+            btn.set_style(bg=theme.ACCENT if selected else theme.CARD,
+                          fg="#FFFFFF" if selected else theme.ACCENT_TEXT,
+                          hover_bg=theme.ACCENT_HOVER if selected else "#E0EBE3",
+                          bold=selected)
+        self.hint.configure(text="全屏铺满，必须处理才关掉" if self._mode == db.MODE_CRAZY
+                            else "浮窗提醒，可以稍后再来")
 
 
 class DateTimeFields(ctk.CTkFrame):
@@ -412,7 +453,7 @@ class EditorDialog(ModalDialog):
     MODES = repeat.RULES
 
     def __init__(self, master, on_submit, todo: dict | None = None):
-        super().__init__(master, "编辑待办" if todo else "新增待办", 560, 392)
+        super().__init__(master, "编辑待办" if todo else "新增待办", 560, 340)
         self.on_submit = on_submit
         self.todo = todo
         self.mode = (todo or {}).get("repeat") or ""
@@ -444,6 +485,9 @@ class EditorDialog(ModalDialog):
 
         self.fields = ctk.CTkFrame(body, fg_color="transparent")
         self.fields.pack(fill="x")
+
+        self.mode_fields = ModeFields(body, (todo or {}).get("mode") or db.DEFAULT_REMINDER_MODE)
+        self.mode_fields.pack(fill="x", pady=(10, 0))
 
         self.single = DateTimeFields(self.fields, todo["due"] if todo else None)
         clock = (todo or {}).get("clock") or "09:00"
@@ -536,12 +580,13 @@ class EditorDialog(ModalDialog):
             self.title_entry.focus_set()
             return
 
+        mode = self.mode_fields.get()
         if self.mode == "":
             due = self.single.get()
             if due is None:
                 return
             if not self._safe_submit(self.on_submit, title, self.remark_entry.get().strip(),
-                                     due, "", "", 0):
+                                     due, "", "", 0, mode):
                 return
         else:
             clock = self.cycle.get_clock()
@@ -550,6 +595,6 @@ class EditorDialog(ModalDialog):
             weekday = self.cycle.weekday
             due = repeat.next_occurrence(self.mode, clock, weekday, datetime.now())
             if not self._safe_submit(self.on_submit, title, self.remark_entry.get().strip(),
-                                     due, self.mode, clock, weekday):
+                                     due, self.mode, clock, weekday, mode):
                 return
         self.on_cancel()

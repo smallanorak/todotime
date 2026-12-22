@@ -8,6 +8,8 @@ import os
 import sys
 from datetime import datetime, timedelta
 
+import customtkinter as ctk
+
 sys.path.insert(0, r"D:\workspaces\todotime\src")
 
 from core import db  # noqa: E402
@@ -115,6 +117,30 @@ def s7():
     rows = db.list_todos()
     record("周期任务能添加", len(rows) == 1 and rows[0].get("repeat") == "workday"
            and rows[0].get("clock") == "09:00")
+    record("周期任务默认常规提醒", rows and rows[0]["mode"] == "normal")
+    app.after(300, s8)
+
+
+def s8():
+    app.quick_mode_buttons["crazy"].event_generate("<Button-1>", x=5, y=5)
+    app.update()
+    record("能切到疯狂提醒", app.quick_mode == "crazy")
+    app.quick_entry.delete(0, "end")
+    app.quick_entry.insert(0, "全屏提醒项")
+    app._quick_add()
+    app.after(400, s9)
+
+
+def s9():
+    rows = db.list_todos()
+    target = [r for r in rows if r["title"] == "全屏提醒项"]
+    record("快速添加写入疯狂模式", bool(target) and target[0]["mode"] == "crazy")
+    cards = [w for w in walk(app.list_frame) if isinstance(w, TodoCard)]
+    labels = []
+    for card in cards:
+        labels += [w for w in walk(card) if isinstance(w, ctk.CTkLabel)
+                   and w.cget("text") == "全屏"]
+    record("卡片标出全屏提醒", bool(labels))
     log("SUMMARY:", steps)
     log("ALL PASS:", all(ok for _, ok in steps))
     OUT.close()

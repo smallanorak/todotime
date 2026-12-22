@@ -35,6 +35,7 @@ class App(ctk.CTk):
         self._queue: "queue.Queue" = queue.Queue()
         self._snooze: dict[int, datetime] = {}
         self._reminder_window = None
+        self._crazy_window = None
         self._toast_window = None
         self._tray: Tray | None = None
         self.report_callback_exception = self._log_callback_error
@@ -126,17 +127,29 @@ class App(ctk.CTk):
         self.quick_weekday = 0
         self.quick_due = self._default_due()
 
+        # 提醒方式：这条待办用哪种提醒，默认常规
+        mode_box = ctk.CTkFrame(card, fg_color=theme.FIELD, corner_radius=9)
+        mode_box.grid(row=0, column=1, padx=(0, 8))
+        self.quick_mode_buttons: dict[str, PillButton] = {}
+        for text, value in (("常规", db.MODE_NORMAL), ("疯狂", db.MODE_CRAZY)):
+            btn = PillButton(mode_box, text, command=lambda v=value: self._set_quick_mode(v),
+                             width=44, height=28, radius=7, size=11, padx=6)
+            btn.pack(side="left", padx=2, pady=2)
+            self.quick_mode_buttons[value] = btn
+        self.quick_mode = db.DEFAULT_REMINDER_MODE
+        self._style_quick_mode()
+
         self.schedule_chip = PillButton(
             card, "", command=self._pick_schedule, width=170, height=34, radius=9, size=12,
             bg="#DCEBDF", fg=theme.ACCENT_TEXT, hover_bg="#CDE1D2", bold=True,
             border="#C3D9C7", border_width=1,
         )
-        self.schedule_chip.grid(row=0, column=1, padx=(0, 8))
+        self.schedule_chip.grid(row=0, column=2, padx=(0, 8))
         self._sync_schedule()
 
         PillButton(card, "添加", command=self._quick_add, width=62, height=36, radius=8,
                    size=13, bg=theme.ACCENT, fg="#FFFFFF", hover_bg=theme.ACCENT_HOVER,
-                   bold=True).grid(row=0, column=2, padx=(0, 14))
+                   bold=True).grid(row=0, column=3, padx=(0, 14))
 
     def _build_list(self) -> None:
         self.list_frame = ctk.CTkScrollableFrame(
@@ -252,6 +265,20 @@ class App(ctk.CTk):
         self.schedule_chip.set_text(text)
         self.schedule_chip.resize(max(150, int(theme.text_width(text)) + 28))
 
+    def _set_quick_mode(self, value: str) -> None:
+        self.quick_mode = db.normalize_mode(value)
+        self._style_quick_mode()
+
+    def _style_quick_mode(self) -> None:
+        for value, btn in self.quick_mode_buttons.items():
+            selected = value == self.quick_mode
+            btn.set_style(bg=theme.CARD if selected else theme.FIELD,
+                          fg=theme.ACCENT_TEXT if selected else theme.SUB,
+                          hover_bg=theme.CARD if selected else "#E4EFE6",
+                          bold=selected,
+                          border=theme.ACCENT if selected else theme.FIELD,
+                          border_width=1)
+
     def _pick_schedule(self) -> None:
         ScheduleDialog(self, self.quick_rule, self.quick_due, self.quick_clock,
                        self.quick_weekday, self._apply_schedule)
@@ -273,11 +300,14 @@ class App(ctk.CTk):
         if self.quick_rule:
             due = repeat.next_occurrence(self.quick_rule, self.quick_clock,
                                          self.quick_weekday, datetime.now())
-            db.add_todo(title, "", due, self.quick_rule, self.quick_clock, self.quick_weekday)
+            db.add_todo(title, "", due, self.quick_rule, self.quick_clock, self.quick_weekday,
+                        mode=self.quick_mode)
             tip = f"已添加「{title}」，{repeat.label(self.quick_rule, self.quick_clock, self.quick_weekday)}"
         else:
-            db.add_todo(title, "", self.quick_due)
+            db.add_todo(title, "", self.quick_due, mode=self.quick_mode)
             tip = f"已添加「{title}」"
+        if self.quick_mode == db.MODE_CRAZY:
+            tip += "，到点全屏提醒"
         self.quick_entry.delete(0, "end")
         if not self.quick_rule:
             self.quick_due = self._default_due()
@@ -298,8 +328,8 @@ class App(ctk.CTk):
         self.refresh()
 
     def _edit_todo(self, todo: dict) -> None:
-        def submit(title, remark, due, rule, clock, weekday):
-            db.update_todo(todo["id"], title, remark, due, rule, clock, weekday)
+        def submit(title, remark, due, rule, clock, weekday, mode):
+            db.update_todo(todo["id"], title, remark, due, rule, clock, weekday, mode)
             self.refresh()
             self._toast("已更新")
 
@@ -332,27 +362,36 @@ class App(ctk.CTk):
             return
 
         self._play_sound()
-        if self._reminder_window is not None and self._reminder_window.winfo_exists():
-            try:
-                self._reminder_window.destroy()
-            except Exception:
-                pass
-        mode = db.get_config("reminder_mode", "normal") or "normal"
-        if mode == "crazy":
-            self._reminder_window = CrazyReminder(
-                self, due, advance,
-                on_change=self.refresh,
-                on_open_app=self.show_window,
-                on_snooze=self._snooze_items,
-                bg_value=db.get_config("crazy_bg", ""),
-            )
-        else:
+        normal_items = [t for t in due if t["mode"] != db.MODE_CRAZY]
+        crazy_items = [t for t in due if t["mode"] == db.MODE_CRAZY]
+
+        if normal_items:
+            if self._reminder_window is not None and self._reminder_window.winfo_exists():
+                try:
+                    self._reminder_window.destroy()
+                except Exception:
+                    pass
             self._reminder_window = ReminderWindow(
-                self, due, advance,
+                self, normal_items, advance,
                 on_change=self.refresh,
                 on_open_app=self.show_window,
                 on_snooze=self._snooze_items,
             )
+
+        if crazy_items:
+            # 全屏窗只开一个：已经在提醒就把新到期的并进去，不叠两个全屏
+            if self._crazy_window is not None and self._crazy_window.winfo_exists():
+                self._crazy_window.items.update({t["id"]: t for t in crazy_items})
+                self._crazy_window._render()
+                self._crazy_window.lift()
+            else:
+                self._crazy_window = CrazyReminder(
+                    self, crazy_items, advance,
+                    on_change=self.refresh,
+                    on_open_app=self.show_window,
+                    on_snooze=self._snooze_items,
+                    bg_value=db.get_config("crazy_bg", ""),
+                )
 
     def _snooze_items(self, ids: list[int], minutes: int) -> None:
         until = datetime.now() + timedelta(minutes=minutes)

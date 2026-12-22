@@ -86,6 +86,11 @@ class TodoCard(ctk.CTkFrame):
             ctk.CTkLabel(meta, text=delta_text, text_color=due_color, height=18,
                          font=theme.font(12)).pack(side="left")
 
+        # 全屏提醒的任务带个很小的标记，不用翻编辑弹窗也知道它到点会铺满屏幕
+        if todo.get("mode") == "crazy" and status != rem.DONE:
+            theme.tag(meta, "全屏", "#7A5512", "#F6E9C4", font_size=10, height=17).pack(
+                side="left", padx=(8, 0))
+
         if todo["remark"] and status != rem.DONE:
             remark_color = {"overdue": "#8C5A50", "soon": "#7F6A28"}.get(status, theme.MUTED)
             ctk.CTkLabel(text_block, text=todo["remark"], text_color=remark_color, anchor="w",
