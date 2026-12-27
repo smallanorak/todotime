@@ -7,10 +7,12 @@
 import os
 import sys
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import customtkinter as ctk
 
-sys.path.insert(0, r"D:\workspaces\todotime\src")
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
 
 from core import db  # noqa: E402
 from ui.dialogs import EditorDialog, ScheduleDialog  # noqa: E402
@@ -18,7 +20,7 @@ from ui.main_window import App  # noqa: E402
 from ui.todo_card import TodoCard  # noqa: E402
 from ui.widgets import CheckSquare, PillButton, TextButton  # noqa: E402
 
-LOG_PATH = r"D:\workspaces\todotime\build\verify_ui.log"
+LOG_PATH = str(ROOT / "build" / "verify_ui.log")
 OUT = open(LOG_PATH, "w", encoding="utf-8")
 
 
