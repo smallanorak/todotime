@@ -4,6 +4,7 @@ import queue
 import threading
 import winsound
 from datetime import datetime, timedelta
+from tkinter import messagebox
 
 import customtkinter as ctk
 
@@ -33,7 +34,6 @@ class App(ctk.CTk):
         self.silent = silent
         self.filter = "全部"
         self._queue: "queue.Queue" = queue.Queue()
-        self._snooze: dict[int, datetime] = {}
         self._reminder_window = None
         self._crazy_window = None
         self._toast_window = None
@@ -68,10 +68,11 @@ class App(ctk.CTk):
         self.refresh()
         self.after(120, self._pump)
         self._schedule_tick()
+        # 无论静默启动还是手动打开，启动后都立即检查一次待办，避免等首个轮询周期
+        self.after(350, lambda: self.check_and_remind(manual=False))
 
         if silent:
             self.withdraw()
-            self.after(2500, lambda: self.check_and_remind(manual=False))
         else:
             self.after(200, self._focus_quick_add)
 
@@ -314,89 +315,114 @@ class App(ctk.CTk):
         self._sync_schedule()
         if self.filter == "已完成":
             self.filter = "全部"
-        self.refresh()
+        self._after_changes()
         self._toast(tip)
+
+    def _after_changes(self) -> None:
+        """数据变更后刷新列表并重新计算下一次提醒时间。"""
+        self.refresh()
+        self._schedule_tick()
 
     def _toggle_todo(self, todo: dict) -> None:
         if todo["repeat"]:  # 周期任务：勾掉的是「本次」，自动滚到下一次
             rolled, nxt = db.complete_or_roll(todo["id"])
-            self.refresh()
+            self._after_changes()
             if rolled and nxt is not None:
                 self._toast(f"本次已完成，下次 {rem.fmt_due(nxt, datetime.now())}")
             return
         db.set_finished(todo["id"], not todo["finished"])
-        self.refresh()
+        self._after_changes()
 
     def _edit_todo(self, todo: dict) -> None:
         def submit(title, remark, due, rule, clock, weekday, mode):
             db.update_todo(todo["id"], title, remark, due, rule, clock, weekday, mode)
-            self.refresh()
+            self._after_changes()
             self._toast("已更新")
 
         EditorDialog(self, submit, todo)
 
     def _delete_todo(self, todo: dict) -> None:
+        if not messagebox.askyesno(
+                "删除待办", f"确定删除「{todo['title']}」吗？\n删除后不可撤销。"):
+            return
         db.delete_todo(todo["id"])
-        self._snooze.pop(todo["id"], None)
-        self.refresh()
+        self._after_changes()
         self._toast(f"已删除「{todo['title']}」")
 
     # ------------------------------------------------------------ 设置
     def open_settings(self) -> None:
         def saved():
-            self._schedule_tick()
-            self.refresh()
+            self._after_changes()
 
         SettingsWindow(self, saved)
 
     # ------------------------------------------------------------ 提醒
+    def _active_reminder_ids(self) -> set[int]:
+        active: set[int] = set()
+        for attr in ("_reminder_window", "_crazy_window"):
+            window = getattr(self, attr, None)
+            if window is not None:
+                try:
+                    if window.winfo_exists():
+                        active.update(window.items.keys())
+                except Exception:
+                    pass
+        return active
+
+    def _open_from_reminder(self) -> None:
+        self.show_window()
+
     def check_and_remind(self, manual: bool = False) -> None:
         now = datetime.now()
         advance = db.get_int("advance_minutes")
-        pending = [t for t in db.list_todos() if rem.needs_remind(t, now, advance)]
-        due = [t for t in pending if self._snooze.get(t["id"], datetime.min) <= now]
+        active_ids = self._active_reminder_ids()
+        pending = [
+            t for t in db.list_todos()
+            if rem.should_remind(t, now, advance) and t["id"] not in active_ids
+        ]
 
-        if not due:
+        if not pending:
             if manual:
                 self._toast("现在没有需要提醒的待办")
+            self._schedule_tick()
             return
 
         self._play_sound()
-        normal_items = [t for t in due if t["mode"] != db.MODE_CRAZY]
-        crazy_items = [t for t in due if t["mode"] == db.MODE_CRAZY]
+        normal_items = [t for t in pending if t["mode"] != db.MODE_CRAZY]
+        crazy_items = [t for t in pending if t["mode"] == db.MODE_CRAZY]
 
         if normal_items:
             if self._reminder_window is not None and self._reminder_window.winfo_exists():
-                try:
-                    self._reminder_window.destroy()
-                except Exception:
-                    pass
-            self._reminder_window = ReminderWindow(
-                self, normal_items, advance,
-                on_change=self.refresh,
-                on_open_app=self.show_window,
-                on_snooze=self._snooze_items,
-            )
+                self._reminder_window.add_items(normal_items)
+            else:
+                self._reminder_window = ReminderWindow(
+                    self, normal_items, advance,
+                    on_change=self._after_changes,
+                    on_open_app=self._open_from_reminder,
+                    on_snooze=self._snooze_items,
+                )
 
         if crazy_items:
             # 全屏窗只开一个：已经在提醒就把新到期的并进去，不叠两个全屏
             if self._crazy_window is not None and self._crazy_window.winfo_exists():
-                self._crazy_window.items.update({t["id"]: t for t in crazy_items})
-                self._crazy_window._render()
-                self._crazy_window.lift()
+                self._crazy_window.add_items(crazy_items)
             else:
                 self._crazy_window = CrazyReminder(
                     self, crazy_items, advance,
-                    on_change=self.refresh,
-                    on_open_app=self.show_window,
+                    on_change=self._after_changes,
+                    on_open_app=self._open_from_reminder,
                     on_snooze=self._snooze_items,
                     bg_value=db.get_config("crazy_bg", ""),
                 )
 
+        db.mark_notified([t["id"] for t in pending], now)
+        self._schedule_tick()
+
     def _snooze_items(self, ids: list[int], minutes: int) -> None:
         until = datetime.now() + timedelta(minutes=minutes)
         for todo_id in ids:
-            self._snooze[todo_id] = until
+            db.set_snooze(todo_id, until)
+        self._schedule_tick()
 
     def _play_sound(self) -> None:
         if not db.get_bool("sound"):
@@ -406,6 +432,25 @@ class App(ctk.CTk):
         except Exception:
             pass
 
+    def _next_check_delay(self) -> float | None:
+        """返回距离下一次检查的秒数；poll=0 表示关闭自动检查。"""
+        poll = db.get_int("poll_minutes")
+        if poll <= 0:
+            return None
+        now = datetime.now()
+        advance = db.get_int("advance_minutes")
+        heartbeat = poll * 60
+        candidates = [heartbeat]
+        for todo in db.list_todos():
+            if todo["finished"]:
+                continue
+            trigger = rem.next_trigger_time(todo, now, advance, poll)
+            if trigger is None:
+                continue
+            candidates.append(max(0.0, (trigger - now).total_seconds()))
+        # 最小 0.2 秒，避免同一时刻重复调度造成忙循环
+        return max(0.2, min(candidates))
+
     def _schedule_tick(self) -> None:
         if getattr(self, "_tick_job", None):
             try:
@@ -413,14 +458,14 @@ class App(ctk.CTk):
             except Exception:
                 pass
             self._tick_job = None
-        poll = db.get_int("poll_minutes")
-        if poll > 0:
-            self._tick_job = self.after(poll * 60 * 1000, self._tick)
+        delay = self._next_check_delay()
+        if delay is not None:
+            self._tick_job = self.after(int(delay * 1000), self._tick)
 
     def _tick(self) -> None:
+        self._tick_job = None
         self.refresh()
         self.check_and_remind(manual=False)
-        self._schedule_tick()
 
     # ------------------------------------------------------------ 托盘 & 线程
     @staticmethod
@@ -478,7 +523,7 @@ class App(ctk.CTk):
         self.state("normal")
         self.lift()
         self.focus_force()
-        self.refresh()
+        self._after_changes()
 
     def _on_close_button(self) -> None:
         # 默认关窗即退出（很多人不知道该去托盘里退）；想要常驻的可在设置里打开

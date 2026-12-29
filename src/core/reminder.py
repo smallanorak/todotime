@@ -27,6 +27,38 @@ def needs_remind(todo: dict, now: datetime, advance_minutes: int) -> bool:
     return now >= todo["due"] - timedelta(minutes=advance_minutes)
 
 
+def should_remind(todo: dict, now: datetime, advance_minutes: int) -> bool:
+    """是否现在应该弹窗：进入提醒窗口且不在「稍后提醒」冷却中。"""
+    if not needs_remind(todo, now, advance_minutes):
+        return False
+    snooze = todo.get("snooze_until")
+    if snooze is not None and now < snooze:
+        return False
+    return True
+
+
+def next_trigger_time(todo: dict, now: datetime, advance_minutes: int,
+                      interval_minutes: int) -> datetime | None:
+    """推算下一次需要检查该待办的时间。
+
+    首次提醒点为 `due - advance`；稍后提醒会覆盖为 `snooze_until`；
+    已经提醒过但未处理的任务，每 `interval_minutes` 再提醒一次。
+    """
+    if todo["finished"]:
+        return None
+    base = todo["due"] - timedelta(minutes=advance_minutes) if advance_minutes > 0 else todo["due"]
+    candidate = base
+    snooze = todo.get("snooze_until")
+    if snooze is not None and snooze > candidate:
+        candidate = snooze
+    last = todo.get("last_notified_at")
+    if last is not None and last >= base:
+        next_nag = last + timedelta(minutes=max(1, interval_minutes))
+        if next_nag > candidate:
+            candidate = next_nag
+    return candidate
+
+
 def sort_key(todo: dict, now: datetime, advance_minutes: int):
     status = status_of(todo, now, advance_minutes)
     if status == DONE:

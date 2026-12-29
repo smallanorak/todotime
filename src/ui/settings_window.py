@@ -16,10 +16,23 @@ POLL_OPTIONS = {"不自动检查": "0", "每 15 分钟": "15", "每 30 分钟": 
 class SettingsWindow(ModalDialog):
     def __init__(self, master, on_saved):
         super().__init__(master, "设置", 470, 716)
+        height = 716
+        try:
+            avail = int(self.winfo_screenheight() / self._get_window_scaling()) - 80
+            height = max(420, min(716, avail))
+            self._dlg_height = height
+        except Exception:
+            pass
         self.on_saved = on_saved
 
-        body = ctk.CTkFrame(self, fg_color="transparent")
-        body.pack(fill="x", padx=24, pady=(20, 10))
+        footer = ctk.CTkFrame(self, fg_color="transparent")
+        footer.pack(side="bottom", fill="x", padx=24, pady=(8, 18))
+
+        scroll = ctk.CTkScrollableFrame(self, fg_color="transparent", width=430,
+                                        height=max(260, height - 112))
+        scroll.pack(fill="both", expand=True, padx=(12, 4), pady=(8, 0))
+        body = ctk.CTkFrame(scroll, fg_color="transparent")
+        body.pack(fill="x", padx=10, pady=(6, 8))
 
         ctk.CTkLabel(body, text="设置", text_color=theme.ON_DARK, font=theme.font(17, "bold"),
                      anchor="w").pack(fill="x")
@@ -150,12 +163,11 @@ class SettingsWindow(ModalDialog):
         data_inner = ctk.CTkFrame(data_card, fg_color="transparent")
         data_inner.pack(fill="x", padx=18, pady=14)
         PillButton(data_inner, "导出备份", command=self._export, width=88, height=32, radius=8, size=13, bg="#ECF3EE", fg=theme.TEXT, hover_bg="#E0EBE3").pack(side="left")
-        PillButton(data_inner, "清空全部待办", command=self._clear, width=104, height=32, radius=8, size=12, bg="#FCE6E2", fg=theme.DANGER, hover_bg="#F7D3CD").pack(side="left", padx=(10, 0))
+        PillButton(data_inner, "导入备份", command=self._import, width=88, height=32, radius=8, size=13, bg="#ECF3EE", fg=theme.TEXT, hover_bg="#E0EBE3").pack(side="left", padx=(8, 0))
+        PillButton(data_inner, "清空全部待办", command=self._clear, width=104, height=32, radius=8, size=12, bg="#FCE6E2", fg=theme.DANGER, hover_bg="#F7D3CD").pack(side="left", padx=(8, 0))
         ctk.CTkLabel(data_inner, text="数据只保存在本机", text_color=theme.MUTED,
                      font=theme.font(11)).pack(side="right")
 
-        footer = ctk.CTkFrame(self, fg_color="transparent")
-        footer.pack(fill="x", padx=24, pady=(0, 20))
         PillButton(footer, "保存", command=self._save, width=88, height=36, radius=8, size=13, bg=theme.ACCENT, fg="#FFFFFF", hover_bg=theme.ACCENT_HOVER, bold=True).pack(side="right")
         PillButton(footer, "取消", command=self.on_cancel, width=76, height=36, radius=8, size=13, bg="#ECF3EE", fg=theme.TEXT, hover_bg="#E0EBE3").pack(side="right", padx=(0, 10))
 
@@ -173,7 +185,8 @@ class SettingsWindow(ModalDialog):
     def _on_start_toggle(self) -> None:
         pass
 
-    # ---- 疯狂提醒的形式：背景 ----    def _set_bg(self, color: str) -> None:
+    # ---- 疯狂提醒的形式：背景 ----
+    def _set_bg(self, color: str) -> None:
         self._bg_value = color
         self._style_bg()
 
@@ -214,11 +227,34 @@ class SettingsWindow(ModalDialog):
         except Exception as exc:
             messagebox.showerror("导出失败", str(exc))
 
-    def _clear(self) -> None:
-        if not messagebox.askyesno("清空全部待办", "这会删除所有待办，且无法撤销。确定继续？"):
+    def _import(self) -> None:
+        path = filedialog.askopenfilename(
+            title="选择待办备份", filetypes=[("JSON 文件", "*.json")],
+        )
+        if not path:
             return
-        db.clear_all()
+        if not messagebox.askyesno(
+                "导入待办备份",
+                "导入会用备份内容替换当前全部待办。\n导入前会自动备份当前数据，确定继续？"):
+            return
+        try:
+            count, backup_path = db.import_json(path)
+            self.on_saved()
+            tip = f"已导入 {count} 条待办"
+            if backup_path:
+                tip += f"\n原数据已备份到：\n{backup_path}"
+            messagebox.showinfo("导入完成", tip)
+        except Exception as exc:
+            messagebox.showerror("导入失败", str(exc))
+
+    def _clear(self) -> None:
+        if not messagebox.askyesno(
+                "清空全部待办", "这会删除所有待办（清空前会自动保存一份备份）。确定继续？"):
+            return
+        backup_path = db.clear_all()
         self.on_saved()
+        if backup_path:
+            messagebox.showinfo("已清空", f"清空前的数据已备份到：\n{backup_path}")
 
     def _save(self) -> None:
         auto_start = bool(self.switch_start.get())

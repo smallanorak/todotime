@@ -155,6 +155,17 @@ class CrazyReminder(ctk.CTkToplevel):
             self._bg_label.lower()
 
     # ------------------------------------------------------------ 渲染
+    def add_items(self, items: list[dict]) -> None:
+        """全屏提醒已打开时合并新到期任务。"""
+        for todo in items:
+            self.items[todo["id"]] = todo
+        self._render()
+        try:
+            self.lift()
+            self.attributes("-topmost", True)
+        except Exception:
+            pass
+
     def _render(self) -> None:
         for child in self.rows_box.winfo_children():
             child.destroy()

@@ -89,6 +89,13 @@ class ReminderWindow(ctk.CTkToplevel):
         self.after(1200, lambda: self.attributes("-topmost", False))
         self.focus_force()
 
+    def add_items(self, items: list[dict]) -> None:
+        """提醒窗已打开时，把新到期的待办并进来，避免叠窗。"""
+        for todo in items:
+            self.items[todo["id"]] = todo
+        self._render()
+        self.after(20, self._place)
+
     def _render(self) -> None:
         for child in self.list_frame.winfo_children():
             child.destroy()

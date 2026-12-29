@@ -1,22 +1,27 @@
 """本地 SQLite 存储层：待办表 + 配置表。"""
+import json
+import os
 import sqlite3
 from datetime import datetime
+from pathlib import Path
 
 from . import repeat
 from .paths import DB_PATH
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS todo (
-    id             INTEGER PRIMARY KEY AUTOINCREMENT,
-    title          TEXT    NOT NULL,
-    remark         TEXT    DEFAULT '',
-    due_time       TEXT    NOT NULL,
-    finished       INTEGER DEFAULT 0,
-    create_time    TEXT    NOT NULL,
-    repeat_rule    TEXT    DEFAULT '',
-    repeat_clock   TEXT    DEFAULT '',
-    repeat_weekday INTEGER DEFAULT 0,
-    reminder_mode  TEXT    DEFAULT 'normal'
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    title            TEXT    NOT NULL,
+    remark           TEXT    DEFAULT '',
+    due_time         TEXT    NOT NULL,
+    finished         INTEGER DEFAULT 0,
+    create_time      TEXT    NOT NULL,
+    repeat_rule      TEXT    DEFAULT '',
+    repeat_clock     TEXT    DEFAULT '',
+    repeat_weekday   INTEGER DEFAULT 0,
+    reminder_mode    TEXT    DEFAULT 'normal',
+    snooze_until     TEXT    DEFAULT '',
+    last_notified_at TEXT    DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS config (
     key   TEXT PRIMARY KEY,
@@ -27,11 +32,12 @@ CREATE TABLE IF NOT EXISTS config (
 DEFAULT_CONFIG = {
     "auto_start": "1",        # 开机自动检查
     "advance_minutes": "30",  # 提前提醒分钟数，0 表示只在超时后提醒
-    "poll_minutes": "30",     # 后台轮询间隔，0 表示不轮询
+    "poll_minutes": "30",     # 后台检查间隔，0 表示不轮询
     "sound": "1",             # 提醒提示音
 }
 
 TIME_FMT = "%Y-%m-%d %H:%M"
+STAMP_FMT = "%Y-%m-%d %H:%M:%S"
 
 # 提醒模式：形式由全局设置定义，具体用哪种由每条待办自己决定
 REMINDER_MODES = ("normal", "crazy")
@@ -43,6 +49,22 @@ DEFAULT_REMINDER_MODE = MODE_NORMAL
 def normalize_mode(value: str | None) -> str:
     value = (value or "").strip()
     return value if value in REMINDER_MODES else DEFAULT_REMINDER_MODE
+
+
+def _parse_stamp(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    for fmt in (STAMP_FMT, TIME_FMT):
+        try:
+            return datetime.strptime(value, fmt)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _fmt_stamp(value: datetime) -> str:
+    return value.strftime(STAMP_FMT)
+
 
 _conn: sqlite3.Connection | None = None
 
@@ -69,6 +91,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
         ("repeat_clock", "TEXT DEFAULT ''"),
         ("repeat_weekday", "INTEGER DEFAULT 0"),
         ("reminder_mode", "TEXT DEFAULT 'normal'"),
+        ("snooze_until", "TEXT DEFAULT ''"),
+        ("last_notified_at", "TEXT DEFAULT ''"),
     ):
         if name not in columns:
             conn.execute(f"ALTER TABLE todo ADD COLUMN {name} {decl}")
@@ -110,6 +134,9 @@ def _row_to_model(row: sqlite3.Row) -> dict:
         "clock": (row["repeat_clock"] or "") if "repeat_clock" in keys else "",
         "weekday": int((row["repeat_weekday"] or 0) if "repeat_weekday" in keys else 0),
         "mode": normalize_mode(row["reminder_mode"] if "reminder_mode" in keys else ""),
+        "snooze_until": _parse_stamp(row["snooze_until"] if "snooze_until" in keys else None),
+        "last_notified_at": _parse_stamp(
+            row["last_notified_at"] if "last_notified_at" in keys else None),
     }
 
 
@@ -127,7 +154,8 @@ def add_todo(title: str, remark: str, due: datetime, repeat_rule: str = "",
              clock: str = "", weekday: int = 0, mode: str = DEFAULT_REMINDER_MODE) -> int:
     cur = _db().execute(
         "INSERT INTO todo(title, remark, due_time, finished, create_time,"
-        " repeat_rule, repeat_clock, repeat_weekday, reminder_mode) VALUES(?,?,?,0,?,?,?,?,?)",
+        " repeat_rule, repeat_clock, repeat_weekday, reminder_mode, snooze_until, last_notified_at)"
+        " VALUES(?,?,?,0,?,?,?,?,?,'','')",
         (title, remark, due.strftime(TIME_FMT), datetime.now().strftime(TIME_FMT),
          repeat_rule, clock, weekday, normalize_mode(mode)),
     )
@@ -138,9 +166,10 @@ def add_todo(title: str, remark: str, due: datetime, repeat_rule: str = "",
 def update_todo(todo_id: int, title: str, remark: str, due: datetime,
                 repeat_rule: str = "", clock: str = "", weekday: int = 0,
                 mode: str = DEFAULT_REMINDER_MODE) -> None:
+    """更新待办内容，保留原有完成状态，并清空旧的提醒/稍后状态。"""
     _db().execute(
         "UPDATE todo SET title=?, remark=?, due_time=?, repeat_rule=?, repeat_clock=?,"
-        " repeat_weekday=?, reminder_mode=?, finished=0 WHERE id=?",
+        " repeat_weekday=?, reminder_mode=?, snooze_until='', last_notified_at='' WHERE id=?",
         (title, remark, due.strftime(TIME_FMT), repeat_rule, clock, weekday,
          normalize_mode(mode), todo_id),
     )
@@ -148,7 +177,14 @@ def update_todo(todo_id: int, title: str, remark: str, due: datetime,
 
 
 def set_finished(todo_id: int, finished: bool) -> None:
-    _db().execute("UPDATE todo SET finished=? WHERE id=?", (1 if finished else 0, todo_id))
+    if finished:
+        _db().execute(
+            "UPDATE todo SET finished=1, snooze_until='', last_notified_at='' WHERE id=?",
+            (todo_id,))
+    else:
+        _db().execute(
+            "UPDATE todo SET finished=0, snooze_until='', last_notified_at='' WHERE id=?",
+            (todo_id,))
     _db().commit()
 
 
@@ -166,11 +202,26 @@ def complete_or_roll(todo_id: int) -> tuple[bool, datetime | None]:
     nxt = repeat.next_occurrence(todo["repeat"], todo["clock"], todo["weekday"],
                                  max(datetime.now(), todo["due"]))
     _db().execute(
-        "UPDATE todo SET due_time=?, finished=0 WHERE id=?",
+        "UPDATE todo SET due_time=?, finished=0, snooze_until='', last_notified_at='' WHERE id=?",
         (nxt.strftime(TIME_FMT), todo_id),
     )
     _db().commit()
     return True, nxt
+
+
+def set_snooze(todo_id: int, until: datetime) -> None:
+    _db().execute("UPDATE todo SET snooze_until=? WHERE id=?",
+                  (_fmt_stamp(until), todo_id))
+    _db().commit()
+
+
+def mark_notified(todo_ids: list[int], when: datetime | None = None) -> None:
+    if not todo_ids:
+        return
+    stamp = _fmt_stamp(when or datetime.now())
+    _db().executemany("UPDATE todo SET last_notified_at=? WHERE id=?",
+                      [(stamp, todo_id) for todo_id in todo_ids])
+    _db().commit()
 
 
 def delete_todo(todo_id: int) -> None:
@@ -178,15 +229,26 @@ def delete_todo(todo_id: int) -> None:
     _db().commit()
 
 
-def clear_all() -> None:
+def clear_all() -> str | None:
+    """清空待办；删除前自动在数据目录留存一份 JSON 备份，返回备份路径。"""
+    backup_path = None
+    if list_todos():
+        backup_path = str(_auto_backup_path("before-clear"))
+        backup_json(backup_path)
     _db().execute("DELETE FROM todo")
     _db().commit()
+    return backup_path
+
+
+def _auto_backup_path(prefix: str) -> Path:
+    folder = Path(DB_PATH).parent
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    return folder / f"todotime-{prefix}-{stamp}.json"
 
 
 def backup_json(path: str) -> None:
-    """把待办导出成可读的 JSON 备份。"""
-    import json
-
+    """把待办导出成带版本号的 JSON 备份；写入临时文件后原子替换。"""
     data = [
         {
             "title": t["title"],
@@ -197,11 +259,108 @@ def backup_json(path: str) -> None:
             "clock": t["clock"],
             "weekday": t["weekday"],
             "mode": t["mode"],
+            "snooze_until": _fmt_stamp(t["snooze_until"]) if t["snooze_until"] else "",
         }
         for t in list_todos()
     ]
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+    payload = {
+        "app": "TodoTime",
+        "version": 1,
+        "exported_at": datetime.now().strftime(STAMP_FMT),
+        "todos": data,
+    }
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, target)
+
+
+def _parse_backup_rows(raw) -> list[dict]:
+    """兼容新版对象格式与旧版裸数组格式，并逐条校验字段。"""
+    if isinstance(raw, dict):
+        version = raw.get("version", 1)
+        if version != 1:
+            raise ValueError(f"不支持的备份版本：{version}")
+        rows = raw.get("todos")
+    else:
+        rows = raw
+    if not isinstance(rows, list):
+        raise ValueError("备份文件格式不正确：缺少待办列表")
+
+    parsed: list[dict] = []
+    for index, item in enumerate(rows, 1):
+        if not isinstance(item, dict):
+            raise ValueError(f"第 {index} 条待办不是有效对象")
+        title = str(item.get("title") or "").strip()
+        if not title:
+            raise ValueError(f"第 {index} 条待办缺少标题")
+        due_text = str(item.get("due") or "").strip()
+        try:
+            datetime.strptime(due_text, TIME_FMT)
+        except ValueError as exc:
+            raise ValueError(f"第 {index} 条待办截止时间格式错误：{due_text}") from exc
+        rule = str(item.get("repeat") or "").strip()
+        if rule not in ("", repeat.DAILY, repeat.WEEKLY, repeat.WORKDAY):
+            raise ValueError(f"第 {index} 条待办周期规则无效：{rule}")
+        clock = str(item.get("clock") or "").strip()
+        if clock:
+            try:
+                datetime.strptime(clock, "%H:%M")
+            except ValueError as exc:
+                raise ValueError(f"第 {index} 条待办提醒时间格式错误：{clock}") from exc
+        try:
+            weekday = int(item.get("weekday") or 0) % 7
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"第 {index} 条待办星期字段无效") from exc
+        snooze = _parse_stamp(str(item.get("snooze_until") or "").strip() or None)
+        parsed.append({
+            "title": title,
+            "remark": str(item.get("remark") or ""),
+            "due": due_text,
+            "finished": 1 if bool(item.get("finished")) else 0,
+            "repeat": rule,
+            "clock": clock,
+            "weekday": weekday,
+            "mode": normalize_mode(item.get("mode")),
+            "snooze_until": _fmt_stamp(snooze) if snooze else "",
+        })
+    return parsed
+
+
+def import_json(path: str) -> tuple[int, str | None]:
+    """导入 JSON 备份：先完整校验，导入前自动备份当前数据。
+
+    返回 (导入条数, 当前库的自动备份路径或 None)。
+    """
+    with open(path, "r", encoding="utf-8") as f:
+        raw = json.load(f)
+    rows = _parse_backup_rows(raw)
+
+    backup_path = None
+    if list_todos():
+        backup_path = str(_auto_backup_path("before-import"))
+        backup_json(backup_path)
+
+    conn = _db()
+    try:
+        conn.execute("DELETE FROM todo")
+        now = datetime.now().strftime(TIME_FMT)
+        for row in rows:
+            conn.execute(
+                "INSERT INTO todo(title, remark, due_time, finished, create_time,"
+                " repeat_rule, repeat_clock, repeat_weekday, reminder_mode,"
+                " snooze_until, last_notified_at) VALUES(?,?,?,?,?,?,?,?,?,?,'')",
+                (row["title"], row["remark"], row["due"], row["finished"], now,
+                 row["repeat"], row["clock"], row["weekday"], row["mode"],
+                 row["snooze_until"]),
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return len(rows), backup_path
 
 
 # ---------------------------------------------------------------- 配置
