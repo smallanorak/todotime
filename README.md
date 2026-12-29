@@ -188,12 +188,6 @@ docs/                  界面预览图
 
 ---
 
-## 联系与咨询
-
-- 联系邮箱：[cxb_work@aliyun.com](mailto:cxb_work@aliyun.com)
-- 可承接：软件定制、运维托管、生产问题排查
-- 了解更多：[smallanorak.github.io](https://smallanorak.github.io/)
-
 ## 许可
 
 [MIT](LICENSE)
@@ -201,4 +195,10 @@ docs/                  界面预览图
 ---
 
 **English**: TodoTime is a local-first Windows todo and deadline reminder. One-line capture, four schedule rules (once / daily / weekly / workdays), background checks from the tray, and a per-task choice between a normal popup and a full-screen "insane" reminder that won't go away until you handle it. All data lives in a single SQLite file, and the app makes no network requests.
+
+## 联系与咨询
+
+- 联系邮箱：[cxb_work@aliyun.com](mailto:cxb_work@aliyun.com)
+- 可承接：软件定制、运维托管、生产问题排查
+- 了解更多：[smallanorak.github.io](https://smallanorak.github.io/)
 
