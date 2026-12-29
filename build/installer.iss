@@ -1,6 +1,6 @@
 ; TodoTime 一键安装包（Inno Setup 6）
 #define MyAppName "TodoTime"
-#define MyAppVersion "1.4.0"
+#define MyAppVersion "1.4.1"
 #define MyAppPublisher "TodoTime"
 #define MyAppExeName "TodoTime.exe"
 #define RootDir ".."

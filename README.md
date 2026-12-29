@@ -4,7 +4,7 @@
 
 Windows 本地待办与到期提醒工具。数据只存在你自己的电脑上（单个 SQLite 文件），程序没有任何网络请求，不需要注册、不需要登录、没有广告。
 
-`Python 3.15` · `CustomTkinter` · `Windows 10/11 x64` · `v1.4.0` · `MIT`
+`Python 3.15` · `CustomTkinter` · `Windows 10/11 x64` · `v1.4.1` · `MIT`
 
 ![主界面](docs/preview-main.png)
 
@@ -45,7 +45,7 @@ Windows 本地待办与到期提醒工具。数据只存在你自己的电脑上
 
 卸载：开始菜单 → TodoTime → 卸载 TodoTime。**卸载不会删除你的待办数据。**
 
-**下载**：安装包在 [GitHub Releases · v1.4.0](https://github.com/smallanorak/todotime/releases/download/v1.4.0/TodoTime-Setup-1.4.0.exe)（约 23 MB）。仓库只放源码，不存二进制；也可以按下面的「从源码构建」自行生成。
+**下载**：安装包在 [GitHub Releases · v1.4.1](https://github.com/smallanorak/todotime/releases/download/v1.4.1/TodoTime-Setup-1.4.1.exe)（约 23 MB）。仓库只放源码，不存二进制；也可以按下面的「从源码构建」自行生成。
 
 ---
 
